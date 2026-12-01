@@ -6034,6 +6034,13 @@
                     }
                   ]
                 },
+                "extraArgs": {
+                  "default": [],
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "image": {
                   "$ref": "#/$defs/com.cloudzero.agent.image"
                 },
