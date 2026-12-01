@@ -790,6 +790,14 @@ properties:
                 oneOf:
                   - $ref: "#/$defs/io.k8s.api.core.v1.Container/properties/command"
                   - type: "null"
+              extraArgs:
+                description: |
+                  Additional arguments appended to the Alloy container's chart-managed arguments.
+                  Set to ["--disable-reporting"] to disable Alloy usage reporting.
+                type: array
+                items:
+                  type: string
+                default: []
               resources:
                 description: |
                   Resource requirements and limits for the Alloy container.
