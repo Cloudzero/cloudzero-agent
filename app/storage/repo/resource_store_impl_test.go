@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -500,4 +502,65 @@ func TestResourceRepoImpl_ConcurrentReadWrite(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
+}
+
+// newIsolatedTestRepo opens a repository on a shared-cache DSN that no other test connects to.
+func newIsolatedTestRepo(t *testing.T) types.ResourceStore {
+	t.Helper()
+	dsn := fmt.Sprintf("file:%s?mode=memory&cache=shared", t.Name())
+	store, err := repo.NewInMemoryResourceRepositoryWithDSN(mocks.NewMockClock(time.Now()), dsn)
+	require.NoError(t, err)
+	return store
+}
+
+func TestResourceRepoImpl_CancelledTxKeepsDatabase(t *testing.T) {
+	store := newIsolatedTestRepo(t)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	err := store.Tx(ctx, func(txCtx context.Context) error {
+		ns := "default"
+		require.NoError(t, store.Create(txCtx, &types.ResourceTags{Type: config.Pod, Name: "pod", Namespace: &ns}))
+		cancel()
+		// database/sql rolls back and discards the connection on its own goroutine after cancel.
+		time.Sleep(50 * time.Millisecond)
+		return nil
+	})
+	require.Error(t, err, "committing on a cancelled context must fail")
+
+	// FindFirstBy, not Create: a missing table makes Create call log.Fatal and exit the test binary.
+	// Not Count either: it queries the wrong model and reports a missing table on a healthy database.
+	_, err = store.FindFirstBy(context.Background(), "name = ?", "pod")
+	assert.ErrorIs(t, err, types.ErrNotFound, "the resource_tags table must survive, and the cancelled transaction must roll back")
+}
+
+func TestResourceRepoImpl_NilNamespaceWriteFailure(t *testing.T) {
+	store := newIsolatedTestRepo(t)
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	clusterScoped := func() *types.ResourceTags {
+		return &types.ResourceTags{ID: "node-id", Type: config.Node, Name: "node", Namespace: nil}
+	}
+	tests := []struct {
+		name   string
+		action string
+		write  func() error
+	}{
+		{"Create", "create", func() error { return store.Create(cancelled, clusterScoped()) }},
+		{"Update", "update", func() error { return store.Update(cancelled, clusterScoped()) }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			counter := repo.StorageWriteFailures.With(prometheus.Labels{
+				"action": tt.action, "resource_type": fmt.Sprintf("%d", config.Node), "namespace": "", "resource_name": "node",
+			})
+			before := testutil.ToFloat64(counter)
+
+			var err error
+			require.NotPanics(t, func() { err = tt.write() })
+
+			require.Error(t, err)
+			assert.InDelta(t, before+1, testutil.ToFloat64(counter), 0)
+		})
+	}
 }

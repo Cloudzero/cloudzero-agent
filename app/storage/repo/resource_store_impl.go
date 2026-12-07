@@ -35,6 +35,7 @@ package repo
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -100,13 +101,17 @@ func createDBErrorEvent(logger *zerolog.Logger, translatedErr error) *zerolog.Ev
 
 // NewInMemoryResourceRepository creates a new in-memory resource repository.
 func NewInMemoryResourceRepository(clock types.TimeProvider) (types.ResourceStore, error) {
+	return newInMemoryResourceRepositoryWithDSN(clock, sqlite.MemorySharedCached)
+}
+
+func newInMemoryResourceRepositoryWithDSN(clock types.TimeProvider, dsn string) (types.ResourceStore, error) {
 	remoteWriteStatsOnce.Do(func() {
 		prometheus.MustRegister(
 			StorageWriteFailures,
 		)
 	})
 
-	db, err := sqlite.NewSQLiteDriver(sqlite.MemorySharedCached)
+	db, err := sqlite.NewSQLiteDriver(dsn)
 	if err != nil {
 		return nil, core.TranslateError(err)
 	}
@@ -122,15 +127,44 @@ func NewInMemoryResourceRepository(clock types.TimeProvider) (types.ResourceStor
 	sqlDB.SetMaxOpenConns(1)
 	sqlDB.SetMaxIdleConns(1)
 	// 5000 milliseconds
-	if _, err := sqlDB.Exec("PRAGMA busy_timeout = 5000;"); err != nil {
+	if _, err = sqlDB.Exec("PRAGMA busy_timeout = 5000;"); err != nil {
 		return nil, core.TranslateError(err)
 	}
 
-	return NewResourceRepository(clock, db)
+	repo, err := newResourceRepoImpl(clock, db)
+	if err != nil {
+		return nil, err
+	}
+
+	// SQLite deletes a shared-cache in-memory database when its last connection closes, and
+	// database/sql closes the pool's only connection whenever a transaction's context is cancelled
+	// (go-sqlite3 does not implement driver.SessionResetter). The keeper must come from a
+	// separate pool: pinning the main pool's single connection would block every other query.
+	keeperDB, err := sqlite.NewSQLiteDriver(dsn)
+	if err != nil {
+		return nil, core.TranslateError(err)
+	}
+	keeperSQLDB, err := keeperDB.DB()
+	if err != nil {
+		return nil, core.TranslateError(err)
+	}
+	// ponytail: the keeper is never closed, so each repository leaks one connection until the
+	// process exits. The webhook builds one repository for its whole life; give ResourceStore a
+	// Close method if repositories ever become short-lived.
+	repo.keeper, err = keeperSQLDB.Conn(context.Background())
+	if err != nil {
+		return nil, core.TranslateError(err)
+	}
+
+	return repo, nil
 }
 
 // NewResourceRepository creates a new resource repository with the given clock and database connection.
 func NewResourceRepository(clock types.TimeProvider, db *gorm.DB) (types.ResourceStore, error) {
+	return newResourceRepoImpl(clock, db)
+}
+
+func newResourceRepoImpl(clock types.TimeProvider, db *gorm.DB) (*resourceRepoImpl, error) {
 	if err := db.AutoMigrate(&types.ResourceTags{}); err != nil {
 		return nil, core.TranslateError(err)
 	}
@@ -147,6 +181,23 @@ func NewResourceRepository(clock types.TimeProvider, db *gorm.DB) (types.Resourc
 type resourceRepoImpl struct {
 	core.BaseRepoImpl
 	clock types.TimeProvider
+	// keeper holds the in-memory database open; only newInMemoryResourceRepositoryWithDSN sets it.
+	keeper *sql.Conn
+}
+
+// countWriteFailure increments StorageWriteFailures. Cluster-scoped records have a nil Namespace,
+// which is reported as an empty label.
+func countWriteFailure(action string, it *types.ResourceTags) {
+	namespace := ""
+	if it.Namespace != nil {
+		namespace = *it.Namespace
+	}
+	StorageWriteFailures.With(prometheus.Labels{
+		"action":        action,
+		"resource_type": fmt.Sprintf("%d", it.Type),
+		"namespace":     namespace,
+		"resource_name": it.Name,
+	}).Inc()
 }
 
 // Create inserts a new resource tag instance with the ID and RecordCreated fields set.
@@ -166,12 +217,7 @@ func (r *resourceRepoImpl) Create(ctx context.Context, it *types.ResourceTags) e
 		// Create log entry with appropriate level
 		createDBErrorEvent(log.Ctx(ctx), translatedErr).Msg("storage write create failure")
 
-		StorageWriteFailures.With(prometheus.Labels{
-			"action":        "create",
-			"resource_type": fmt.Sprintf("%d", it.Type),
-			"namespace":     *it.Namespace,
-			"resource_name": it.Name,
-		}).Inc()
+		countWriteFailure("create", it)
 		return translatedErr
 	}
 	return nil
@@ -249,12 +295,7 @@ func (r *resourceRepoImpl) Update(ctx context.Context, it *types.ResourceTags) e
 		// Create log entry with appropriate level
 		createDBErrorEvent(log.Ctx(ctx), translatedErr).Msg("storage write update failure")
 
-		StorageWriteFailures.With(prometheus.Labels{
-			"action":        "update",
-			"resource_type": fmt.Sprintf("%d", it.Type),
-			"namespace":     *it.Namespace,
-			"resource_name": it.Name,
-		}).Inc()
+		countWriteFailure("update", it)
 		return translatedErr
 	}
 	return nil
