@@ -530,7 +530,12 @@ func TestResourceRepoImpl_CancelledTxKeepsDatabase(t *testing.T) {
 	// FindFirstBy, not Create: a missing table makes Create call log.Fatal and exit the test binary.
 	// Not Count either: it queries the wrong model and reports a missing table on a healthy database.
 	_, err = store.FindFirstBy(context.Background(), "name = ?", "pod")
-	assert.ErrorIs(t, err, types.ErrNotFound, "the resource_tags table must survive, and the cancelled transaction must roll back")
+	require.ErrorIs(t, err, types.ErrNotFound, "the resource_tags table must survive, and the cancelled transaction must roll back")
+
+	ns := "default"
+	require.NoError(t, store.Create(context.Background(), &types.ResourceTags{Type: config.Pod, Name: "pod", Namespace: &ns}))
+	_, err = store.FindFirstBy(context.Background(), "name = ?", "pod")
+	assert.NoError(t, err, "writes must work on the connection that replaces the discarded one")
 }
 
 func TestResourceRepoImpl_NilNamespaceWriteFailure(t *testing.T) {
@@ -539,7 +544,7 @@ func TestResourceRepoImpl_NilNamespaceWriteFailure(t *testing.T) {
 	cancel()
 
 	clusterScoped := func() *types.ResourceTags {
-		return &types.ResourceTags{ID: "node-id", Type: config.Node, Name: "node", Namespace: nil}
+		return &types.ResourceTags{Type: config.Node, Name: "node", Namespace: nil}
 	}
 	tests := []struct {
 		name   string
@@ -547,7 +552,7 @@ func TestResourceRepoImpl_NilNamespaceWriteFailure(t *testing.T) {
 		write  func() error
 	}{
 		{"Create", "create", func() error { return store.Create(cancelled, clusterScoped()) }},
-		{"Update", "update", func() error { return store.Update(cancelled, clusterScoped()) }},
+		{"Update", "update", func() error { it := clusterScoped(); it.ID = "node-id"; return store.Update(cancelled, it) }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -563,4 +568,20 @@ func TestResourceRepoImpl_NilNamespaceWriteFailure(t *testing.T) {
 			assert.InDelta(t, before+1, testutil.ToFloat64(counter), 0)
 		})
 	}
+}
+
+func TestResourceRepoImpl_WriteFailureLabelsNamespace(t *testing.T) {
+	store := newIsolatedTestRepo(t)
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	ns := "team-a"
+	counter := repo.StorageWriteFailures.With(prometheus.Labels{
+		"action": "create", "resource_type": fmt.Sprintf("%d", config.Pod), "namespace": ns, "resource_name": "pod",
+	})
+	before := testutil.ToFloat64(counter)
+
+	require.Error(t, store.Create(cancelled, &types.ResourceTags{Type: config.Pod, Name: "pod", Namespace: &ns}))
+
+	assert.InDelta(t, before+1, testutil.ToFloat64(counter), 0)
 }

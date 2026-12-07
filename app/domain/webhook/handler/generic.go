@@ -84,7 +84,10 @@ func genericWriteDataToStorage(
 	})
 
 	if err != nil {
-		log.Err(err).Msg("failed to write data to storage")
+		log.Err(err).
+			Int("resource_type", int(record.Type)).
+			Str("resource_name", record.Name).
+			Msg("failed to write data to storage")
 	} else {
 		log.Ctx(ctx).Debug().Msg("Successfully wrote data to storage")
 	}
