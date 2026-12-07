@@ -507,7 +507,7 @@ func TestResourceRepoImpl_ConcurrentReadWrite(t *testing.T) {
 // newIsolatedTestRepo opens a repository on a shared-cache DSN that no other test connects to.
 func newIsolatedTestRepo(t *testing.T) types.ResourceStore {
 	t.Helper()
-	dsn := fmt.Sprintf("file:%s?mode=memory&cache=shared", t.Name())
+	dsn := fmt.Sprintf("file:%s-%d?mode=memory&cache=shared", t.Name(), time.Now().UnixNano())
 	store, err := repo.NewInMemoryResourceRepositoryWithDSN(mocks.NewMockClock(time.Now()), dsn)
 	require.NoError(t, err)
 	return store
@@ -522,7 +522,8 @@ func TestResourceRepoImpl_CancelledTxKeepsDatabase(t *testing.T) {
 		require.NoError(t, store.Create(txCtx, &types.ResourceTags{Type: config.Pod, Name: "pod", Namespace: &ns}))
 		cancel()
 		// database/sql rolls back and discards the connection on its own goroutine after cancel.
-		time.Sleep(50 * time.Millisecond)
+		require.Eventually(t, func() bool { return repo.OpenPoolConnections(store) == 0 },
+			5*time.Second, time.Millisecond, "database/sql must discard the cancelled transaction's connection")
 		return nil
 	})
 	require.Error(t, err, "committing on a cancelled context must fail")
