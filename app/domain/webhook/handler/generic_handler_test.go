@@ -728,3 +728,46 @@ func getRawObject(s schema.GroupVersion, o runtime.Object) []byte {
 func stringPtr(s string) *string {
 	return &s
 }
+
+func TestGenericHandler_StorageWriteSurvivesCancelledRequest(t *testing.T) {
+	mockCtl := gomock.NewController(t)
+	store := mocks.NewMockResourceStore(mockCtl)
+	accessor := mockConfigAccessor{
+		labelsEnabled:        true,
+		labelsEnabledForType: true,
+		resourceType:         config.Pod,
+		settings:             &config.Settings{LabelMatches: []regexp.Regexp{*regexp.MustCompile("app")}},
+	}
+	requireLiveContext := func(ctx context.Context) {
+		assert.NoError(t, ctx.Err(), "a cancelled admission request must not cancel the storage write")
+		_, hasDeadline := ctx.Deadline()
+		assert.True(t, hasDeadline, "a detached storage write needs its own deadline")
+	}
+	store.EXPECT().FindFirstBy(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(ctx context.Context, _ ...interface{}) (*types.ResourceTags, error) {
+			requireLiveContext(ctx)
+			return nil, nil
+		})
+	store.EXPECT().Tx(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(ctx context.Context, _ func(context.Context) error) error {
+			requireLiveContext(ctx)
+			return nil
+		})
+	store.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(ctx context.Context, _ *types.ResourceTags) error {
+			requireLiveContext(ctx)
+			return nil
+		})
+
+	h := handler.NewGenericHandler[*corev1.Pod](store, accessor.settings, mocks.NewMockClock(time.Now()), &corev1.Pod{}, accessor, handler.PodDataFormatter)
+	request := &types.AdmissionReview{
+		NewObjectRaw: getRawObject(appsv1.SchemeGroupVersion, &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-pod", Namespace: "default", Labels: map[string]string{"app": "test"}},
+		}),
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := h.Create(ctx, request, encodeObject(t, h, request.NewObjectRaw))
+	assert.NoError(t, err)
+}
