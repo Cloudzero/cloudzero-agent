@@ -1,0 +1,62 @@
+suite: test pod disruption budget zero values
+templates:
+  - agent-pdb.yaml
+  - aggregator-pdb.yaml
+  - webhook-pdb.yaml
+tests:
+  - it: should render minAvailable 0 set in defaults
+    set:
+      defaults.podDisruptionBudget.minAvailable: 0
+    asserts:
+      - isKind:
+          of: PodDisruptionBudget
+        template: aggregator-pdb.yaml
+      - equal:
+          path: spec.minAvailable
+          value: 0
+        template: aggregator-pdb.yaml
+      - isNull:
+          path: spec.maxUnavailable
+        template: aggregator-pdb.yaml
+      - equal:
+          path: spec.minAvailable
+          value: 0
+        template: webhook-pdb.yaml
+
+  - it: should render minAvailable 0 set on a component
+    set:
+      components.aggregator.podDisruptionBudget.minAvailable: 0
+    asserts:
+      - equal:
+          path: spec.minAvailable
+          value: 0
+        template: aggregator-pdb.yaml
+      - isNull:
+          path: spec.maxUnavailable
+        template: aggregator-pdb.yaml
+      # Other components keep the default
+      - equal:
+          path: spec.minAvailable
+          value: 1
+        template: webhook-pdb.yaml
+
+  - it: should render maxUnavailable 0 set on a component
+    set:
+      components.webhookServer.podDisruptionBudget.maxUnavailable: 0
+    asserts:
+      - isNull:
+          path: spec.minAvailable
+        template: webhook-pdb.yaml
+      - equal:
+          path: spec.maxUnavailable
+          value: 0
+        template: webhook-pdb.yaml
+
+  - it: should fail when minAvailable 0 and maxUnavailable are both set
+    set:
+      components.webhookServer.podDisruptionBudget.minAvailable: 0
+      components.webhookServer.podDisruptionBudget.maxUnavailable: 1
+    asserts:
+      - failedTemplate:
+          errorMessage: "Pod disruption budget for RELEASE-NAME-cz-webhook cannot have both minAvailable and maxUnavailable set."
+        template: webhook-pdb.yaml
