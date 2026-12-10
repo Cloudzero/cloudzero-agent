@@ -60,4 +60,3 @@ tests:
       - failedTemplate:
           errorMessage: "Pod disruption budget for RELEASE-NAME-cz-webhook cannot have both minAvailable and maxUnavailable set."
         template: webhook-pdb.yaml
-
