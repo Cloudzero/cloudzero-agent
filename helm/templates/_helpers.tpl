@@ -1354,13 +1354,21 @@ Generate a pod disruption budget
   {{- $pdb = $component -}}
 {{- end -}}
 
+{{/*
+A value counts as set unless it is missing, null or an empty string. Zero
+is a valid setting (minAvailable: 0 allows all voluntary evictions), so
+truthiness checks can't be used here: in Go templates, 0 is falsy.
+*/}}
+{{- $hasMinAvailable := not (has (toString $pdb.minAvailable) (list "" "<nil>")) -}}
+{{- $hasMaxUnavailable := not (has (toString $pdb.maxUnavailable) (list "" "<nil>")) -}}
+
 {{/* Validate PDB configuration regardless of enabled state */}}
-{{- if and $pdb.minAvailable $pdb.maxUnavailable }}
+{{- if and $hasMinAvailable $hasMaxUnavailable }}
 {{- fail (printf "Pod disruption budget for %s cannot have both minAvailable and maxUnavailable set." .name) -}}
 {{- end }}
 
 {{/* Only create PDB if enabled and has some configuration */}}
-{{- if and $enabled (or $pdb.minAvailable $pdb.maxUnavailable .root.Values.defaults.podDisruptionBudget) }}
+{{- if and $enabled (or $hasMinAvailable $hasMaxUnavailable .root.Values.defaults.podDisruptionBudget) }}
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
@@ -1381,13 +1389,13 @@ metadata:
       )
     ) | nindent 2 }}
 spec:
-  {{- if $pdb.minAvailable }}
+  {{- if $hasMinAvailable }}
   {{- if lt $replicas (int $pdb.minAvailable) -}}
   {{- fail (printf "Insufficient replicas in %s (%d) for pod disruption budget minAvailable (%v)" .name $replicas $pdb.minAvailable) -}}
   {{- end }}
   minAvailable: {{ $pdb.minAvailable }}
   {{- end }}
-  {{- if $pdb.maxUnavailable }}
+  {{- if $hasMaxUnavailable }}
   maxUnavailable: {{ $pdb.maxUnavailable }}
   {{- end }}
   selector:
