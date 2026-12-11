@@ -21,6 +21,7 @@ jobs:
       packages: write
       pull-requests: write
       issues: write
+      checks: read
     steps:
       - name: Checkout Code
         uses: actions/checkout@v7
@@ -31,6 +32,33 @@ jobs:
 
       - name: Verify release notes exist
         run: test -f "helm/docs/releases/${{ github.event.inputs.version }}.md"
+
+      # Refuse to release a commit whose image has a High or Critical grype
+      # finding. The scan runs in DockerBuild's 'SECURITY - Grype image scan'
+      # job, which is deliberately not a required check, so a finding never
+      # blocks merging. This step makes it block the release instead, before
+      # anything is committed, tagged, pushed or mirrored to cloudzero-charts.
+      # A missing, pending, failed or cancelled scan all refuse the release.
+      - name: Verify grype scan passed on the release commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECK_NAME: SECURITY - Grype image scan
+        run: |
+          SHA="$(git rev-parse HEAD)"
+          RESULT="$(gh api "repos/${{ github.repository }}/commits/${SHA}/check-runs?check_name=$(jq -rn --arg n "$CHECK_NAME" '$n|@uri')" \
+            --jq '[.check_runs[]] | sort_by(.started_at) | last | if . == null then "missing" else (.conclusion // .status) end')"
+          echo "'${CHECK_NAME}' on ${SHA}: ${RESULT}"
+          case "$RESULT" in
+            success) ;;
+            missing | queued | in_progress | waiting | pending | requested)
+              echo "::error::'${CHECK_NAME}' has not finished on ${SHA} (${RESULT}). Wait for the DockerBuild run on this commit to finish, then rerun this workflow."
+              exit 1
+              ;;
+            *)
+              echo "::error::'${CHECK_NAME}' did not pass on ${SHA} (${RESULT}). Releases are blocked until the image has no High or Critical findings. See the DockerBuild run for this commit."
+              exit 1
+              ;;
+          esac
 
       - name: Setup Git
         run: |

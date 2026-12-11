@@ -296,10 +296,37 @@ jobs:
         run: |
           docker buildx imagetools inspect '${{ env.REGISTRY_PROD_ADDR }}/${{ env.UNTESTED_IMAGE_NAME }}:${{ steps.meta.outputs.version }}'
 
+  image-scan:
+    # Vulnerability scan of the merged (untested) image. This is its own job so
+    # a finding shows up as a failing check without blocking merges:
+    #   - It is deliberately NOT in docker-build-status-reporting's `needs`,
+    #     so it never affects the required `docker-build` status, and it does
+    #     not gate the matrix tests.
+    #   - It IS in release-image's `needs`, so a High finding blocks promotion
+    #     to the production registry (and verify-release-published then fails).
+    name: SECURITY - Grype image scan
+    needs: ["docker-build", "docker-merge"]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      # Format the image names for OCI compliance (all lowercase)
+      - name: INPUT PREP - image name formatting
+        run: |
+          echo "UNTESTED_IMAGE_NAME=${UNTESTED_IMAGE_NAME,,}" >>"${GITHUB_ENV}"
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: SECURITY - Grype Docker Image Scan
         uses: anchore/scan-action@v7
         with:
-          image: ${{ env.REGISTRY_PROD_ADDR }}/${{ env.UNTESTED_IMAGE_NAME }}:${{ steps.meta.outputs.version }}
+          image: ${{ env.REGISTRY_PROD_ADDR }}/${{ env.UNTESTED_IMAGE_NAME }}:${{ needs.docker-build.outputs.image-tag }}
           fail-build: true
           severity-cutoff: high
           # Print findings to the log. The action otherwise defaults to
@@ -375,7 +402,11 @@ jobs:
   # PRODUCTION ONLY STEPS BEYOND THIS POINT
   #
   release-image:
-    needs: ["docker-build", "docker-merge", "k8s-version-matrix-tests"]
+    needs:
+      ["docker-build", "docker-merge", "image-scan", "k8s-version-matrix-tests"]
+    # A failed image-scan (a High or worse finding, or a scan error) skips
+    # promotion.
+    #
     # Promote to the production registry only for release artifacts: version
     # tags (pushed by the Manual Prepare Release workflow) and GitHub Releases.
     #
@@ -474,7 +505,7 @@ jobs:
         run: |
           result="${{ needs.release-image.result }}"
           if [[ "$result" != "success" ]]; then
-            echo "::error::release-image did not succeed (result=$result). The production image was NOT published."
+            echo "::error::release-image did not succeed (result=$result). The production image was NOT published. Check the upstream jobs: 'SECURITY - Grype image scan' (a High/Critical finding, or a login, pull or grype DB download error), k8s-version-matrix-tests, and release-image itself."
             exit 1
           fi
 

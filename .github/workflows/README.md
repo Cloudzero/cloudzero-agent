@@ -27,6 +27,8 @@ The manual merge workflow [release-to-main.yml](release-to-main.yml) will perfor
 
 All releases are based on `main`, where as `develop` is incrementally changing until we are ready to release.
 
+Before changing anything, the workflow checks that the `SECURITY - Grype image scan` job from DockerBuild passed on the commit being released. If the scan failed (a High or Critical finding), was cancelled, or hasn't finished, the workflow stops without committing, tagging, pushing, mirroring the chart or creating the release. Wait for the scan to pass, then rerun the workflow.
+
 To manual trigger the workflow, use the following command:
 
 ```sh
@@ -37,7 +39,7 @@ act --container-architecture linux/arm64 \
 
 ### Manually Trigger the DockerBuild Workflow
 
-For the DockerBuild workflow [docker-build.yml](docker-build.yml), simulate a push to the main branch, develop branch, and a new release tag. It will automatically build a docker image from the repository code, scan it for security vulnerabilties, then if on main or develop - will publish the docker image to the public GHCR repository associated with the repository.
+For the DockerBuild workflow [docker-build.yml](docker-build.yml), simulate a push to the main branch, develop branch, and a new release tag. It will automatically build a docker image from the repository code and scan it for security vulnerabilities in a separate `SECURITY - Grype image scan` job. A High or Critical finding fails that job but does not block merging; on a release tag it blocks promotion of the image to the public GHCR repository associated with the repository.
 
 The following sub-sections allow you to simulate these events and run each permuation.
 
