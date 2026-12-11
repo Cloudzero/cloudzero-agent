@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -313,27 +315,40 @@ func TestReconciliation(t *testing.T) {
 
 func TestReconcilerRecoversAfterProviderError(t *testing.T) {
 	r := newReconciler()
-	p := &testProvider{err: fmt.Errorf("open /etc/certs/tls.crt: no such file or directory")}
+	waiting := make(chan struct{})
+	r.cond = sync.NewCond(waitSignal(waiting))
+	release := make(chan struct{})
+	p := &testProvider{err: fmt.Errorf("open /etc/certs/tls.crt: no such file or directory"), wait: release}
 	r.p = p
 	r.reload = func() bool { return true }
 
-	_, _, err := r.certificates()
-	require.Error(t, err)
+	done := make(chan error, 2)
+	call := func() {
+		_, _, err := r.certificates()
+		done <- err
+	}
+
+	// The first call blocks in the provider while the second waits for it.
+	go call()
+	require.Eventually(t, func() bool { return atomic.LoadUint32(&r.reloading) == 1 }, time.Second, time.Millisecond)
+	go call()
+	<-waiting
+
+	close(release)
+	for range 2 {
+		select {
+		case err := <-done:
+			require.Error(t, err)
+		case <-time.After(time.Second):
+			t.Fatal("certificates() blocked after a failed reload")
+		}
+	}
 
 	p.err = nil
 	p.cert = new(tls.Certificate)
-	done := make(chan *tls.Certificate, 1)
-	go func() {
-		cert, _, _ := r.certificates()
-		done <- cert
-	}()
-
-	select {
-	case cert := <-done:
-		require.Equal(t, p.cert, cert)
-	case <-time.After(time.Second):
-		t.Fatal("certificates() blocked after a failed reload")
-	}
+	cert, _, err := r.certificates()
+	require.NoError(t, err)
+	require.Equal(t, p.cert, cert)
 }
 
 func BenchmarkReconcilerCertificates(b *testing.B) {
@@ -362,12 +377,24 @@ type testProvider struct {
 	err  error
 	ca   *x509.Certificate
 	cert *tls.Certificate
+	wait chan struct{}
 }
 
 func (p testProvider) Certificates() (*tls.Certificate, []*x509.Certificate, error) {
+	if p.wait != nil {
+		<-p.wait
+	}
 	roots := []*x509.Certificate{}
 	if p.ca != nil {
 		roots = append(roots, p.ca)
 	}
 	return p.cert, roots, p.err
 }
+
+// waitSignal is a sync.Locker that sends on the channel when sync.Cond.Wait
+// unlocks it. Wait unlocks only after it registers the caller for Broadcast.
+type waitSignal chan struct{}
+
+func (waitSignal) Lock() {}
+
+func (s waitSignal) Unlock() { s <- struct{}{} }
