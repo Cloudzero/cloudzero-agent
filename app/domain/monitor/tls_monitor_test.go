@@ -311,6 +311,31 @@ func TestReconciliation(t *testing.T) {
 	}
 }
 
+func TestReconcilerRecoversAfterProviderError(t *testing.T) {
+	r := newReconciler()
+	p := &testProvider{err: fmt.Errorf("open /etc/certs/tls.crt: no such file or directory")}
+	r.p = p
+	r.reload = func() bool { return true }
+
+	_, _, err := r.certificates()
+	require.Error(t, err)
+
+	p.err = nil
+	p.cert = new(tls.Certificate)
+	done := make(chan *tls.Certificate, 1)
+	go func() {
+		cert, _, _ := r.certificates()
+		done <- cert
+	}()
+
+	select {
+	case cert := <-done:
+		require.Equal(t, p.cert, cert)
+	case <-time.After(time.Second):
+		t.Fatal("certificates() blocked after a failed reload")
+	}
+}
+
 func BenchmarkReconcilerCertificates(b *testing.B) {
 	t := time.NewTimer(time.Millisecond)
 	defer t.Stop()
