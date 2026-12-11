@@ -10,9 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/go-obvious/server"
@@ -189,13 +187,10 @@ func main() {
 		apis = append(apis, handlers.NewProfilingAPI("/debug/pprof/"))
 	}
 
-	// Register a signup handler
-	sigc := make(chan os.Signal, 1)
-	defer close(sigc)
-	signal.Notify(sigc, syscall.SIGHUP)
-
-	// Options
-	sig := monitor.WithSIGHUPReload(sigc)
+	// Re-read the certificate from disk periodically. The init-cert job can
+	// replace the Secret after this pod has loaded it, and the API server then
+	// rejects the old certificate until the pod picks up the new one.
+	reload := monitor.WithDurationReload(time.Minute)
 	certs := monitor.WithCertificatesPaths(settings.Certificate.Cert, settings.Certificate.Key, "")
 	verify := monitor.WithVerifyConnection()
 	cb := monitor.WithOnReload(func(_ *tls.Config) {
@@ -205,7 +200,7 @@ func main() {
 		time.Duration(settings.Server.ReadTimeout),
 		time.Duration(settings.Server.WriteTimeout),
 		time.Duration(settings.Server.IdleTimeout),
-		func() *tls.Config { return monitor.TLSConfig(sig, certs, verify, cb) },
+		func() *tls.Config { return monitor.TLSConfig(reload, certs, verify, cb) },
 	)
 
 	log.Ctx(ctx).Info().Msg("Starting service")
