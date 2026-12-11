@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -500,4 +502,87 @@ func TestResourceRepoImpl_ConcurrentReadWrite(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
+}
+
+// newIsolatedTestRepo opens a repository on a shared-cache DSN that no other test connects to.
+func newIsolatedTestRepo(t *testing.T) types.ResourceStore {
+	t.Helper()
+	dsn := fmt.Sprintf("file:%s-%d?mode=memory&cache=shared", t.Name(), time.Now().UnixNano())
+	store, err := repo.NewInMemoryResourceRepositoryWithDSN(mocks.NewMockClock(time.Now()), dsn)
+	require.NoError(t, err)
+	return store
+}
+
+func TestResourceRepoImpl_CancelledTxKeepsDatabase(t *testing.T) {
+	store := newIsolatedTestRepo(t)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	err := store.Tx(ctx, func(txCtx context.Context) error {
+		ns := "default"
+		require.NoError(t, store.Create(txCtx, &types.ResourceTags{Type: config.Pod, Name: "pod", Namespace: &ns}))
+		cancel()
+		// database/sql rolls back and discards the connection on its own goroutine after cancel.
+		require.Eventually(t, func() bool { return repo.OpenPoolConnections(store) == 0 },
+			5*time.Second, time.Millisecond, "database/sql must discard the cancelled transaction's connection")
+		return nil
+	})
+	require.Error(t, err, "committing on a cancelled context must fail")
+
+	// FindFirstBy, not Create: a missing table makes Create call log.Fatal and exit the test binary.
+	// Not Count either: it queries the wrong model and reports a missing table on a healthy database.
+	_, err = store.FindFirstBy(context.Background(), "name = ?", "pod")
+	require.ErrorIs(t, err, types.ErrNotFound, "the resource_tags table must survive, and the cancelled transaction must roll back")
+
+	ns := "default"
+	require.NoError(t, store.Create(context.Background(), &types.ResourceTags{Type: config.Pod, Name: "pod", Namespace: &ns}))
+	_, err = store.FindFirstBy(context.Background(), "name = ?", "pod")
+	assert.NoError(t, err, "writes must work on the connection that replaces the discarded one")
+}
+
+func TestResourceRepoImpl_NilNamespaceWriteFailure(t *testing.T) {
+	store := newIsolatedTestRepo(t)
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	clusterScoped := func() *types.ResourceTags {
+		return &types.ResourceTags{Type: config.Node, Name: "node", Namespace: nil}
+	}
+	tests := []struct {
+		name   string
+		action string
+		write  func() error
+	}{
+		{"Create", "create", func() error { return store.Create(cancelled, clusterScoped()) }},
+		{"Update", "update", func() error { it := clusterScoped(); it.ID = "node-id"; return store.Update(cancelled, it) }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			counter := repo.StorageWriteFailures.With(prometheus.Labels{
+				"action": tt.action, "resource_type": fmt.Sprintf("%d", config.Node), "namespace": "", "resource_name": "node",
+			})
+			before := testutil.ToFloat64(counter)
+
+			var err error
+			require.NotPanics(t, func() { err = tt.write() })
+
+			require.Error(t, err)
+			assert.InDelta(t, before+1, testutil.ToFloat64(counter), 0)
+		})
+	}
+}
+
+func TestResourceRepoImpl_WriteFailureLabelsNamespace(t *testing.T) {
+	store := newIsolatedTestRepo(t)
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	ns := "team-a"
+	counter := repo.StorageWriteFailures.With(prometheus.Labels{
+		"action": "create", "resource_type": fmt.Sprintf("%d", config.Pod), "namespace": ns, "resource_name": "pod",
+	})
+	before := testutil.ToFloat64(counter)
+
+	require.Error(t, store.Create(cancelled, &types.ResourceTags{Type: config.Pod, Name: "pod", Namespace: &ns}))
+
+	assert.InDelta(t, before+1, testutil.ToFloat64(counter), 0)
 }
