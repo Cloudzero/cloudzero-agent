@@ -27,7 +27,7 @@ The manual merge workflow [release-to-main.yml](release-to-main.yml) will perfor
 
 All releases are based on `main`, where as `develop` is incrementally changing until we are ready to release.
 
-Before changing anything, the workflow checks that the `SECURITY - Grype image scan` job from DockerBuild passed on the commit being released. If the scan failed (a High or Critical finding), was cancelled, or hasn't finished, the workflow stops without committing, tagging, pushing, mirroring the chart or creating the release. Wait for the scan to pass, then rerun the workflow.
+Before changing anything, the workflow checks that both security scans passed on the commit being released: the `SECURITY - Grype image scan` job from DockerBuild (a High or Critical finding in the image) and the `govulncheck` job from CI (a vulnerability reachable from our Go code). Neither is a required check, so a finding shows as a failed check but doesn't block merging. If either scan failed, was cancelled, or hasn't finished, the workflow stops without committing, tagging, pushing, mirroring the chart or creating the release. Fix the finding or wait for the scan to pass, then rerun the workflow.
 
 To manual trigger the workflow, use the following command:
 
