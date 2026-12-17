@@ -176,10 +176,9 @@ The version is pinned by the `RELOADER_VERSION` build arg in `docker/Dockerfile`
    <https://github.com/prometheus-operator/prometheus-operator/releases>.
 2. Update `RELOADER_VERSION` in `docker/Dockerfile`.
 3. Rebuild and run the image scan (`grype`, see `.github/workflows/scan-images.yml`).
-   If new High/Critical CVEs appear in transitive dependencies, bump them in the
-   `reloader` stage's `go get` line (currently `golang.org/x/crypto` and
-   `golang.org/x/net`). These are carried slightly ahead of upstream's pins; drop
-   the override once upstream pins versions at least as new.
+   The reloader uses the upstream release's Go module versions. If Grype flags
+   a High or Critical vulnerability in the reloader, check for an upstream
+   release that includes the fix before adding a dependency override.
 
 ## Go Development Patterns
 
