@@ -2,7 +2,7 @@ ARG DEPLOY_IMAGE=scratch
 
 # prometheus-config-reloader version, built from source in the "reloader" stage.
 # Git tag — Dependabot can't track it, so bump by hand (see DEVELOPMENT.md).
-ARG RELOADER_VERSION=v0.94.1
+ARG RELOADER_VERSION=v0.96.0
 
 # Multi-stage Docker build with platform-specific cache optimization:
 # 1. base-tools: Install system packages and tools (cached per platform)
@@ -78,9 +78,8 @@ FROM gcr.io/distroless/static-debian13:debug@sha256:a97e59debfbb00f104068c1de7d9
 # Stage 5: Extract Alloy binary from CloudZero Alloy image
 FROM ghcr.io/cloudzero/alloy:v1.23.0 AS alloy
 
-# Stage 6: Build prometheus-config-reloader from upstream source. We build it
-# (not copy the prebuilt image) to control the toolchain and bump vulnerable
-# deps; only the binary is copied out, no source is vendored.
+# Stage 6: Build prometheus-config-reloader with the agent's Go toolchain
+# and the dependencies declared by the upstream release.
 FROM base-tools AS reloader
 ARG TARGETPLATFORM
 ARG TARGETOS TARGETARCH
@@ -89,14 +88,6 @@ ARG RELOADER_VERSION
 WORKDIR /reloader-src
 RUN git clone --depth 1 --branch "${RELOADER_VERSION}" \
         https://github.com/prometheus-operator/prometheus-operator.git .
-
-# Upstream ships x/crypto v0.55.0 and x/net v0.58.0, both older than the
-# versions that fix GO-2026-6303/6354/6355 (x/crypto) and GO-2026-6603/6610/
-# 6611/6612/6617/6860/6866 (x/net). These are exact versions and so downgrade
-# as readily as they upgrade: check what upstream resolves before touching
-# them, and delete each once upstream passes it rather than bumping it forever.
-RUN --mount=type=cache,target=/go/pkg/mod,id=gomod-reloader-$TARGETPLATFORM \
-    go get golang.org/x/crypto@v0.58.0 golang.org/x/net@v0.62.0
 
 RUN --mount=type=cache,target=/go/pkg/mod,id=gomod-reloader-$TARGETPLATFORM \
     --mount=type=cache,target=/root/.cache/go-build,id=gobuild-reloader-$TARGETPLATFORM \
