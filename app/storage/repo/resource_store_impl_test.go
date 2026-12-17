@@ -513,6 +513,9 @@ func newIsolatedTestRepo(t *testing.T) types.ResourceStore {
 	return store
 }
 
+// TestResourceRepoImpl_CancelledTxKeepsDatabase guards CP-51867: the in-memory database lives only
+// as long as the pool's single connection, so database/sql must keep that connection when a
+// transaction's context is cancelled (go-sqlite3 >= v1.14.55 implements driver.SessionResetter).
 func TestResourceRepoImpl_CancelledTxKeepsDatabase(t *testing.T) {
 	store := newIsolatedTestRepo(t)
 
@@ -521,13 +524,13 @@ func TestResourceRepoImpl_CancelledTxKeepsDatabase(t *testing.T) {
 		ns := "default"
 		require.NoError(t, store.Create(txCtx, &types.ResourceTags{Type: config.Pod, Name: "pod", Namespace: &ns}))
 		cancel()
-		// database/sql rolls back and discards the connection on its own goroutine after cancel.
-		require.Eventually(t, func() bool { return repo.OpenPoolConnections(store) == 0 },
-			5*time.Second, time.Millisecond, "database/sql must discard the cancelled transaction's connection")
 		return nil
 	})
 	require.Error(t, err, "committing on a cancelled context must fail")
 
+	// The pool holds one connection, so this waits for database/sql's rollback to release it. Had
+	// the rollback discarded the connection, this would run on a new, empty database.
+	//
 	// FindFirstBy, not Create: a missing table makes Create call log.Fatal and exit the test binary.
 	// Not Count either: it queries the wrong model and reports a missing table on a healthy database.
 	_, err = store.FindFirstBy(context.Background(), "name = ?", "pod")
@@ -536,7 +539,7 @@ func TestResourceRepoImpl_CancelledTxKeepsDatabase(t *testing.T) {
 	ns := "default"
 	require.NoError(t, store.Create(context.Background(), &types.ResourceTags{Type: config.Pod, Name: "pod", Namespace: &ns}))
 	_, err = store.FindFirstBy(context.Background(), "name = ?", "pod")
-	assert.NoError(t, err, "writes must work on the connection that replaces the discarded one")
+	assert.NoError(t, err, "writes must work after a cancelled transaction")
 }
 
 func TestResourceRepoImpl_NilNamespaceWriteFailure(t *testing.T) {

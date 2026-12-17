@@ -35,7 +35,6 @@ package repo
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -124,47 +123,25 @@ func newInMemoryResourceRepositoryWithDSN(clock types.TimeProvider, dsn string) 
 	// REFS:
 	// https://github.com/mattn/go-sqlite3/issues/204
 	// https://gorm.io/docs/connecting_to_the_database.html#Connection-Pool
+	//
+	// SQLite deletes a shared-cache in-memory database when its last connection closes, so the
+	// database lives only as long as this pool's single connection. database/sql discards a
+	// connection when a transaction's context is cancelled unless the driver implements
+	// driver.SessionResetter and driver.Validator; go-sqlite3 does from v1.14.55. Before that, every
+	// admission request the apiserver abandoned wiped the resource_tags table (CP-51867).
+	// TestResourceRepoImpl_CancelledTxKeepsDatabase guards this.
 	sqlDB.SetMaxOpenConns(1)
 	sqlDB.SetMaxIdleConns(1)
 	// 5000 milliseconds
-	if _, err = sqlDB.Exec("PRAGMA busy_timeout = 5000;"); err != nil {
+	if _, err := sqlDB.Exec("PRAGMA busy_timeout = 5000;"); err != nil {
 		return nil, core.TranslateError(err)
 	}
 
-	repo, err := newResourceRepoImpl(clock, db)
-	if err != nil {
-		return nil, err
-	}
-
-	// SQLite deletes a shared-cache in-memory database when its last connection closes, and
-	// database/sql closes the pool's only connection whenever a transaction's context is cancelled
-	// (go-sqlite3 does not implement driver.SessionResetter). The keeper must come from a
-	// separate pool: pinning the main pool's single connection would block every other query.
-	keeperDB, err := sqlite.NewSQLiteDriver(dsn)
-	if err != nil {
-		return nil, core.TranslateError(err)
-	}
-	keeperSQLDB, err := keeperDB.DB()
-	if err != nil {
-		return nil, core.TranslateError(err)
-	}
-	// ponytail: the keeper is never closed, so each repository leaks one connection until the
-	// process exits. The webhook builds one repository for its whole life; give ResourceStore a
-	// Close method if repositories ever become short-lived.
-	repo.keeper, err = keeperSQLDB.Conn(context.Background())
-	if err != nil {
-		return nil, core.TranslateError(err)
-	}
-
-	return repo, nil
+	return NewResourceRepository(clock, db)
 }
 
 // NewResourceRepository creates a new resource repository with the given clock and database connection.
 func NewResourceRepository(clock types.TimeProvider, db *gorm.DB) (types.ResourceStore, error) {
-	return newResourceRepoImpl(clock, db)
-}
-
-func newResourceRepoImpl(clock types.TimeProvider, db *gorm.DB) (*resourceRepoImpl, error) {
 	if err := db.AutoMigrate(&types.ResourceTags{}); err != nil {
 		return nil, core.TranslateError(err)
 	}
@@ -181,8 +158,6 @@ func newResourceRepoImpl(clock types.TimeProvider, db *gorm.DB) (*resourceRepoIm
 type resourceRepoImpl struct {
 	core.BaseRepoImpl
 	clock types.TimeProvider
-	// keeper holds the in-memory database open; only newInMemoryResourceRepositoryWithDSN sets it.
-	keeper *sql.Conn
 }
 
 // countWriteFailure increments StorageWriteFailures. Cluster-scoped records have a nil Namespace,
