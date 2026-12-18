@@ -105,6 +105,36 @@ tests:
           value: 9090
         template: templates/agent-deploy.yaml
 
+  - it: should leave Alloy usage reporting unchanged by default
+    set:
+      components.agent.mode: clustered
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[1].args
+          content: --disable-reporting
+        template: templates/agent-deploy.yaml
+
+  - it: should append extra Alloy arguments after the chart-managed arguments
+    set:
+      components.agent.mode: clustered
+      components.agent.clusteredNode.extraArgs:
+        - --disable-reporting
+        - --server.http.ui-path-prefix=/alloy
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[1].args
+          value:
+            - run
+            - /etc/alloy/alloy-config.river
+            - --server.http.listen-addr=0.0.0.0:9090
+            - --storage.path=/tmp/alloy
+            - --cluster.enabled=true
+            - --cluster.name=RELEASE-NAME-cz-server
+            - --cluster.join-addresses=RELEASE-NAME-cz-server-cluster.NAMESPACE.svc.cluster.local:9090
+            - --disable-reporting
+            - --server.http.ui-path-prefix=/alloy
+        template: templates/agent-deploy.yaml
+
   # Test Alloy clustering mode
   #
   # Clustering must be enabled whenever Alloy runs. The River config emits

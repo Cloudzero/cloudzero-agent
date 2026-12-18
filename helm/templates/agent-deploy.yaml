@@ -301,6 +301,9 @@ spec:
             */}}
             - --cluster.name={{ include "cloudzero-agent.server.fullname" . }}
             - --cluster.join-addresses={{ include "cloudzero-agent.server.clusterServiceName" . }}.{{ .Release.Namespace }}.svc.cluster.local:9090
+            {{- range .Values.components.agent.clusteredNode.extraArgs }}
+            - {{ . | quote }}
+            {{- end }}
           {{- include "cloudzero-agent.generateEnv" (dict
               "env" (list
                 .Values.defaults.env
