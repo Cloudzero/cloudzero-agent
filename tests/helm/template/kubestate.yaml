@@ -1017,6 +1017,7 @@ data:
         autoscaling: null
         clusteredNode:
           command: null
+          extraArgs: []
           image:
             repository: null
             tag: null

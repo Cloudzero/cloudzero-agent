@@ -132,6 +132,21 @@ insightsController:
     useCertManager: false
 ```
 
+### Disable Alloy usage reporting
+
+In clustered mode, Grafana Alloy sends anonymous usage reports to Grafana Labs by default. To turn off [Alloy usage reporting](https://grafana.com/docs/alloy/latest/data-collection/) for your deployment, add this to your Helm values:
+
+```yaml
+components:
+  agent:
+    mode: clustered
+    clusteredNode:
+      extraArgs:
+        - --disable-reporting
+```
+
+`extraArgs` defaults to an empty list. The chart appends each entry to the Alloy container's existing arguments and ignores this setting in Prometheus mode.
+
 ### Cluster identity & mandatory values
 
 The agent uses the cloud provider Instance Metadata Service (IMDS) to discover cluster identity where possible. This means some values only need to be set explicitly when IMDS is unavailable/blocked or when you want to override the detected values.
