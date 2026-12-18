@@ -100,13 +100,17 @@ func createDBErrorEvent(logger *zerolog.Logger, translatedErr error) *zerolog.Ev
 
 // NewInMemoryResourceRepository creates a new in-memory resource repository.
 func NewInMemoryResourceRepository(clock types.TimeProvider) (types.ResourceStore, error) {
+	return newInMemoryResourceRepositoryWithDSN(clock, sqlite.MemorySharedCached)
+}
+
+func newInMemoryResourceRepositoryWithDSN(clock types.TimeProvider, dsn string) (types.ResourceStore, error) {
 	remoteWriteStatsOnce.Do(func() {
 		prometheus.MustRegister(
 			StorageWriteFailures,
 		)
 	})
 
-	db, err := sqlite.NewSQLiteDriver(sqlite.MemorySharedCached)
+	db, err := sqlite.NewSQLiteDriver(dsn)
 	if err != nil {
 		return nil, core.TranslateError(err)
 	}
@@ -119,6 +123,13 @@ func NewInMemoryResourceRepository(clock types.TimeProvider) (types.ResourceStor
 	// REFS:
 	// https://github.com/mattn/go-sqlite3/issues/204
 	// https://gorm.io/docs/connecting_to_the_database.html#Connection-Pool
+	//
+	// SQLite deletes a shared-cache in-memory database when its last connection closes, so the
+	// database lives only as long as this pool's single connection. database/sql discards a
+	// connection when a transaction's context is cancelled unless the driver implements
+	// driver.SessionResetter and driver.Validator; go-sqlite3 does from v1.14.55. Before that, every
+	// admission request the apiserver abandoned wiped the resource_tags table (CP-51867).
+	// TestResourceRepoImpl_CancelledTxKeepsDatabase guards this.
 	sqlDB.SetMaxOpenConns(1)
 	sqlDB.SetMaxIdleConns(1)
 	// 5000 milliseconds
@@ -149,6 +160,21 @@ type resourceRepoImpl struct {
 	clock types.TimeProvider
 }
 
+// countWriteFailure increments StorageWriteFailures. Cluster-scoped records have a nil Namespace,
+// which is reported as an empty label.
+func countWriteFailure(action string, it *types.ResourceTags) {
+	namespace := ""
+	if it.Namespace != nil {
+		namespace = *it.Namespace
+	}
+	StorageWriteFailures.With(prometheus.Labels{
+		"action":        action,
+		"resource_type": fmt.Sprintf("%d", it.Type),
+		"namespace":     namespace,
+		"resource_name": it.Name,
+	}).Inc()
+}
+
 // Create inserts a new resource tag instance with the ID and RecordCreated fields set.
 func (r *resourceRepoImpl) Create(ctx context.Context, it *types.ResourceTags) error {
 	it.ID = core.NewID()
@@ -166,12 +192,7 @@ func (r *resourceRepoImpl) Create(ctx context.Context, it *types.ResourceTags) e
 		// Create log entry with appropriate level
 		createDBErrorEvent(log.Ctx(ctx), translatedErr).Msg("storage write create failure")
 
-		StorageWriteFailures.With(prometheus.Labels{
-			"action":        "create",
-			"resource_type": fmt.Sprintf("%d", it.Type),
-			"namespace":     *it.Namespace,
-			"resource_name": it.Name,
-		}).Inc()
+		countWriteFailure("create", it)
 		return translatedErr
 	}
 	return nil
@@ -249,12 +270,7 @@ func (r *resourceRepoImpl) Update(ctx context.Context, it *types.ResourceTags) e
 		// Create log entry with appropriate level
 		createDBErrorEvent(log.Ctx(ctx), translatedErr).Msg("storage write update failure")
 
-		StorageWriteFailures.With(prometheus.Labels{
-			"action":        "update",
-			"resource_type": fmt.Sprintf("%d", it.Type),
-			"namespace":     *it.Namespace,
-			"resource_name": it.Name,
-		}).Inc()
+		countWriteFailure("update", it)
 		return translatedErr
 	}
 	return nil

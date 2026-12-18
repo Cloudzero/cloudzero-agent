@@ -8,20 +8,31 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/cloudzero/cloudzero-agent/app/logging/instr"
 	"github.com/cloudzero/cloudzero-agent/app/types"
 	"github.com/rs/zerolog/log"
 )
 
+// storageWriteTimeout bounds a storage write once it is detached from the admission request.
+const storageWriteTimeout = 10 * time.Second
+
 // writeDataToStorage takes a record and writes it to the database
-// with some more advanced tracing
+// with some more advanced tracing.
+//
+// The write runs on a context detached from ctx: the apiserver abandons an admission request
+// after the webhook's timeoutSeconds (1s by default), and a transaction cancelled that way is
+// rolled back, losing the record.
 func genericWriteDataToStorage(
 	ctx context.Context,
 	store types.ResourceStore,
 	clock types.TimeProvider,
 	record types.ResourceTags,
 ) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storageWriteTimeout)
+	defer cancel()
+
 	err := instr.RunSpan(ctx, "writeDataToStorage", func(ctx context.Context, span *instr.Span) error {
 		conditions := []interface{}{}
 		if record.Namespace != nil {
@@ -73,7 +84,10 @@ func genericWriteDataToStorage(
 	})
 
 	if err != nil {
-		log.Err(err).Msg("failed to write data to storage")
+		log.Err(err).
+			Int("resource_type", int(record.Type)).
+			Str("resource_name", record.Name).
+			Msg("failed to write data to storage")
 	} else {
 		log.Ctx(ctx).Debug().Msg("Successfully wrote data to storage")
 	}
