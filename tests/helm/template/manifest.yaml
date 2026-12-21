@@ -255,7 +255,7 @@ data:
       
           # Keep only labels needed for cost attribution
           # This reduces cardinality and storage requirements
-          - regex: ^(board_asset_tag|container|created_by_kind|created_by_name|image|instance|name|namespace|node|node_kubernetes_io_instance_type|pod|product_name|provider_id|resource|unit|uid|_.*|label_.*|app.kubernetes.io/*|k8s.*)$
+          - regex: ^(board_asset_tag|container|created_by_kind|created_by_name|host_network|image|instance|name|namespace|node|node_kubernetes_io_instance_type|pod|product_name|provider_id|resource|unit|uid|_.*|label_.*|app.kubernetes.io/*|k8s.*)$
             action: labelkeep
       
         # -------------------------------------------------------------------------
@@ -338,7 +338,7 @@ data:
         metric_relabel_configs:
           # Keep only labels needed for cost attribution
           - action: labelkeep
-            regex: ^(board_asset_tag|container|created_by_kind|created_by_name|image|instance|name|namespace|node|node_kubernetes_io_instance_type|pod|product_name|provider_id|resource|unit|uid|_.*|label_.*|app.kubernetes.io/*|k8s.*)$
+            regex: ^(board_asset_tag|container|created_by_kind|created_by_name|host_network|image|instance|name|namespace|node|node_kubernetes_io_instance_type|pod|product_name|provider_id|resource|unit|uid|_.*|label_.*|app.kubernetes.io/*|k8s.*)$
       
           # Keep only container metrics needed for cost allocation
           - source_labels: [__name__]
@@ -535,6 +535,8 @@ data:
         - pattern: "created_by_kind"
           match: exact
         - pattern: "created_by_name"
+          match: exact
+        - pattern: "host_network"
           match: exact
         - pattern: "image"
           match: exact

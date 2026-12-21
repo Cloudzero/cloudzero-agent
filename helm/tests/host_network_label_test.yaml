@@ -1,0 +1,26 @@
+suite: test host_network label is kept on cost metrics
+tests:
+  - it: should keep host_network in the default scrape labelkeep
+    template: templates/agent-cm.yaml
+    asserts:
+      - matchRegex:
+          path: data["prometheus.yml"]
+          pattern: 'regex: \^\(board_asset_tag\|container\|created_by_kind\|created_by_name\|host_network\|'
+
+  - it: should keep host_network in the kubestate relabels when kubeState is enabled
+    template: templates/agent-cm.yaml
+    set:
+      components.agent.mode: clustered
+      components.agent.kubeState.enabled: true
+      kubeStateMetrics.enabled: false
+    asserts:
+      - matchRegex:
+          path: data["alloy-config.river"]
+          pattern: 'created_by_name\|host_network\|image'
+
+  - it: should keep host_network in the aggregator cost_labels
+    template: templates/aggregator-cm.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.yml"]
+          pattern: 'cost_labels:(\s+- pattern: "[^"]*"\s+match: \w+)*\s+- pattern: "host_network"'

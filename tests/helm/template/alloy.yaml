@@ -243,7 +243,7 @@ data:
       forward_to = [prometheus.remote_write.cloudzero.receiver]
     
       rule {
-        regex  = "^(board_asset_tag|container|created_by_kind|created_by_name|image|instance|name|namespace|node|node_kubernetes_io_instance_type|pod|product_name|provider_id|resource|unit|uid|_.*|label_.*|app.kubernetes.io/*|k8s.*)$"
+        regex  = "^(board_asset_tag|container|created_by_kind|created_by_name|host_network|image|instance|name|namespace|node|node_kubernetes_io_instance_type|pod|product_name|provider_id|resource|unit|uid|_.*|label_.*|app.kubernetes.io/*|k8s.*)$"
         action = "labelkeep"
       }
     }// ============================================================================
@@ -349,7 +349,7 @@ data:
       forward_to = [prometheus.remote_write.cloudzero.receiver]
     
       rule {
-        regex  = "^(board_asset_tag|container|created_by_kind|created_by_name|image|instance|name|namespace|node|node_kubernetes_io_instance_type|pod|product_name|provider_id|resource|unit|uid|_.*|label_.*|app.kubernetes.io/*|k8s.*)$"
+        regex  = "^(board_asset_tag|container|created_by_kind|created_by_name|host_network|image|instance|name|namespace|node|node_kubernetes_io_instance_type|pod|product_name|provider_id|resource|unit|uid|_.*|label_.*|app.kubernetes.io/*|k8s.*)$"
         action = "labelkeep"
       }
     }
@@ -604,6 +604,8 @@ data:
         - pattern: "created_by_kind"
           match: exact
         - pattern: "created_by_name"
+          match: exact
+        - pattern: "host_network"
           match: exact
         - pattern: "image"
           match: exact
