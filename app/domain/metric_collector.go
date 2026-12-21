@@ -58,6 +58,11 @@ var (
 // sender batch (max_samples_per_send of 2000 to 5000) decompresses to a few MiB.
 const MaxDecodedPayloadSize = 32 * 1024 * 1024
 
+// invalidRequest wraps err so that it also matches ErrInvalidRequest.
+func invalidRequest(err error) error {
+	return fmt.Errorf("%w: %w", ErrInvalidRequest, err)
+}
+
 // DecodeSnappy decompresses a snappy block after checking the decompressed size
 // declared in its header. snappy.Decode allocates the declared size before it
 // validates the rest of the block, so the size is checked first.
@@ -203,7 +208,7 @@ func (d *MetricCollector) PutMetrics(ctx context.Context, contentType, encodingT
 	}
 	contentType, err = parseProtoMsg(contentType)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidRequest, err)
+		return nil, invalidRequest(err)
 	}
 
 	if encodingType == SnappyBlockCompression {
@@ -212,7 +217,7 @@ func (d *MetricCollector) PutMetrics(ctx context.Context, contentType, encodingT
 			return nil, err
 		}
 		if err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrInvalidRequest, err)
+			return nil, invalidRequest(err)
 		}
 	}
 
@@ -220,12 +225,12 @@ func (d *MetricCollector) PutMetrics(ctx context.Context, contentType, encodingT
 	case v1ContentType:
 		metrics, err = d.DecodeV1(decompressed)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrInvalidRequest, ErrJSONUnmarshal)
+			return nil, invalidRequest(ErrJSONUnmarshal)
 		}
 	case v2ContentType:
 		metrics, stats, err = d.DecodeV2(decompressed)
 		if err != nil {
-			return &WriteResponseStats{}, fmt.Errorf("%w: %w", ErrInvalidRequest, ErrJSONUnmarshal)
+			return &WriteResponseStats{}, invalidRequest(ErrJSONUnmarshal)
 		}
 	default:
 		return nil, fmt.Errorf("%w: unsupported content type: %s", ErrInvalidRequest, contentType)
