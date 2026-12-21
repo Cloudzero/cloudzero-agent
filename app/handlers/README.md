@@ -27,6 +27,7 @@ graph LR
 - **Protocol Support**: Full remote_write v1 and v2 specification compliance
 - **Compression Handling**: Snappy decompression for efficient network transmission
 - **Size Limits**: 16MB maximum payload, 32MB maximum decompressed payload (413 when exceeded)
+- **Error Responses**: 400 for a request that cannot be decoded (unsupported content type, corrupt snappy, malformed protobuf), 500 for server failures such as storage errors. Only 5xx responses count toward the error rate behind `/healthz` and `/livez`
 - **Load Balancing**: Connection management for distributing Prometheus load
 
 ### Metrics API (`prom_metrics.go`)

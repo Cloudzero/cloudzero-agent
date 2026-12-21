@@ -246,7 +246,8 @@ func logErrorReply(r *http.Request, w http.ResponseWriter, data string, statusCo
 // Protocol compliance:
 //   - Content-Type: application/x-protobuf for remote_write v1/v2
 //   - Content-Encoding: snappy compression support
-//   - Status codes: HTTP 204 for success, 400/500 for errors
+//   - Status codes: HTTP 204 for success, 400 for a request that cannot be decoded,
+//     413 for an oversized payload, 500 for server failures such as storage errors
 //   - Headers: Custom response headers for client optimization
 //
 // Performance characteristics:
@@ -292,10 +293,15 @@ func (a *RemoteWriteAPI) PostMetrics(w http.ResponseWriter, r *http.Request) {
 	stats, err := a.metrics.PutMetrics(r.Context(), contentType, encodingType, data)
 	if err != nil {
 		log.Ctx(ctx).Err(err).Msg("failed to put metrics")
-		// An oversized payload is a client error. A 4xx tells the sender to drop
-		// the batch, where a 5xx would make it retry the same batch.
+		// An oversized or undecodable payload is a client error. A 4xx tells the
+		// sender to drop the batch, where a 5xx would make it retry the same batch.
+		// A 4xx also stays out of the 5xx error rate that the health checks watch.
 		if errors.Is(err, domain.ErrPayloadTooLarge) {
 			http.Error(w, err.Error(), http.StatusRequestEntityTooLarge)
+			return
+		}
+		if errors.Is(err, domain.ErrInvalidRequest) {
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 		// On 5xx, force HTTP/1.x clients to tear down the TCP connection so
