@@ -42,7 +42,30 @@ var (
 	// ErrMetricIDMismatch indicates inconsistency between URL path and request body identifiers.
 	// This error prevents data corruption in metric processing operations.
 	ErrMetricIDMismatch = errors.New("metric ID in path does not match product ID in body")
+
+	// ErrPayloadTooLarge indicates a request body whose declared decompressed size
+	// exceeds MaxDecodedPayloadSize.
+	ErrPayloadTooLarge = errors.New("decompressed payload exceeds size limit")
 )
+
+// MaxDecodedPayloadSize is the largest decompressed remote_write body accepted, in bytes.
+// It matches the limit Prometheus applies in its own remote_write receiver. The default
+// sender batch (max_samples_per_send of 2000 to 5000) decompresses to a few MiB.
+const MaxDecodedPayloadSize = 32 * 1024 * 1024
+
+// DecodeSnappy decompresses a snappy block after checking the decompressed size
+// declared in its header. snappy.Decode allocates the declared size before it
+// validates the rest of the block, so the size is checked first.
+func DecodeSnappy(src []byte) ([]byte, error) {
+	n, err := snappy.DecodedLen(src)
+	if err != nil {
+		return nil, err
+	}
+	if n > MaxDecodedPayloadSize {
+		return nil, fmt.Errorf("%w: %d bytes declared, limit is %d", ErrPayloadTooLarge, n, MaxDecodedPayloadSize)
+	}
+	return snappy.Decode(nil, src)
+}
 
 // Protocol and encoding constants for Prometheus remote_write integration.
 const (
@@ -175,7 +198,7 @@ func (d *MetricCollector) PutMetrics(ctx context.Context, contentType, encodingT
 	}
 
 	if encodingType == SnappyBlockCompression {
-		decompressed, err = snappy.Decode(nil, decompressed)
+		decompressed, err = DecodeSnappy(decompressed)
 		if err != nil {
 			return nil, err
 		}

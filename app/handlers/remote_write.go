@@ -5,6 +5,7 @@
 package handlers
 
 import (
+	"errors"
 	"io"
 	"math/rand"
 	"net/http"
@@ -250,7 +251,7 @@ func logErrorReply(r *http.Request, w http.ResponseWriter, data string, statusCo
 //
 // Performance characteristics:
 //   - Streaming processing: Memory-efficient handling of large metric batches
-//   - Size limits: 16MB maximum payload protection
+//   - Size limits: 16MB maximum payload, 32MB maximum decompressed payload
 //   - Connection management: Periodic closure for load distribution
 //   - Error resilience: Graceful handling of malformed requests
 //
@@ -291,6 +292,12 @@ func (a *RemoteWriteAPI) PostMetrics(w http.ResponseWriter, r *http.Request) {
 	stats, err := a.metrics.PutMetrics(r.Context(), contentType, encodingType, data)
 	if err != nil {
 		log.Ctx(ctx).Err(err).Msg("failed to put metrics")
+		// An oversized payload is a client error. A 4xx tells the sender to drop
+		// the batch, where a 5xx would make it retry the same batch.
+		if errors.Is(err, domain.ErrPayloadTooLarge) {
+			http.Error(w, err.Error(), http.StatusRequestEntityTooLarge)
+			return
+		}
 		// On 5xx, force HTTP/1.x clients to tear down the TCP connection so
 		// the next request is re-balanced by kube-proxy instead of staying
 		// pinned to a pod that is persistently failing.
