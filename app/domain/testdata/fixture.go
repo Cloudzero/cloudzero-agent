@@ -340,3 +340,23 @@ func BuildV2TimeSeries(
 	timeSeries = timeSeries[:keepIdx]
 	return highest, lowest, timeSeries, droppedSamples, droppedExemplars, droppedHistograms
 }
+
+// BuildRawV2Payload marshals a v2 write request as given and compresses it with
+// snappy. It does no validation, so tests can use it to build malformed requests.
+func BuildRawV2Payload(req *writev2.Request) ([]byte, error) {
+	data, err := proto.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	return snappy.Encode(nil, data), nil
+}
+
+// OddLabelsRefsV2Request is a v2 write request whose only time series has an odd
+// number of label references, so the last label name has no value.
+var OddLabelsRefsV2Request = &writev2.Request{
+	Symbols: []string{"", "__name__", "up"},
+	Timeseries: []writev2.TimeSeries{{
+		LabelsRefs: []uint32{1, 2, 1},
+		Samples:    []writev2.Sample{{Value: 1, Timestamp: 1}},
+	}},
+}

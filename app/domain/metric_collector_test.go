@@ -6,9 +6,11 @@ package domain_test
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"testing"
 	"time"
 
+	"github.com/golang/snappy"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -174,4 +176,69 @@ func TestPutMetrics_RejectsOversizedDecodedPayload(t *testing.T) {
 
 	_, err = d.PutMetrics(context.Background(), "application/x-protobuf", "snappy", snappyHeader(0xFFFFFFFF))
 	require.ErrorIs(t, err, domain.ErrPayloadTooLarge)
+}
+
+const v2ContentType = "application/x-protobuf;proto=io.prometheus.write.v2.Request"
+
+// TestPutMetrics_ClientErrors verifies that every failure caused by the request
+// itself is reported as ErrInvalidRequest, and that nothing reaches the store.
+func TestPutMetrics_ClientErrors(t *testing.T) {
+	validV1, _, _, err := testdata.BuildWriteRequest(testdata.WriteRequestFixture.Timeseries, nil, nil, nil, nil, "snappy")
+	require.NoError(t, err)
+	oddLabelsRefs, err := testdata.BuildRawV2Payload(testdata.OddLabelsRefsV2Request)
+	require.NoError(t, err)
+	badProto := snappy.Encode(nil, []byte{0xff, 0xff, 0xff})
+
+	tests := []struct {
+		name        string
+		contentType string
+		body        []byte
+	}{
+		{name: "unsupported content type", contentType: "text/plain", body: validV1},
+		{name: "unknown proto message", contentType: "application/x-protobuf;proto=bogus", body: validV1},
+		{name: "corrupt snappy", contentType: "application/x-protobuf", body: []byte{0x0a, 0x01}},
+		{name: "malformed v1 protobuf", contentType: "application/x-protobuf", body: badProto},
+		{name: "malformed v2 protobuf", contentType: v2ContentType, body: badProto},
+		{name: "odd number of v2 label references", contentType: v2ContentType, body: oddLabelsRefs},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			defer ctrl.Finish()
+
+			// No Put expectation. The request must be rejected before storage.
+			storage := mocks.NewMockStore(ctrl)
+			storage.EXPECT().Flush().Return(nil).AnyTimes()
+			d, err := domain.NewMetricCollector(&config.Settings{}, mocks.NewMockClock(time.Date(2023, 10, 1, 12, 0, 0, 0, time.UTC)), storage, nil)
+			require.NoError(t, err)
+			defer d.Close()
+
+			require.NotPanics(t, func() {
+				_, err = d.PutMetrics(context.Background(), tt.contentType, "snappy", tt.body)
+			})
+			require.ErrorIs(t, err, domain.ErrInvalidRequest)
+		})
+	}
+}
+
+// TestPutMetrics_StoreErrorIsNotClientError verifies that a storage failure is
+// not reported as ErrInvalidRequest, so callers still treat it as a server error.
+func TestPutMetrics_StoreErrorIsNotClientError(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	storage := mocks.NewMockStore(ctrl)
+	storage.EXPECT().Put(gomock.Any(), gomock.Any()).Return(errors.New("boom"))
+	storage.EXPECT().Flush().Return(nil).AnyTimes()
+	d, err := domain.NewMetricCollector(&config.Settings{}, mocks.NewMockClock(time.Date(2023, 10, 1, 12, 0, 0, 0, time.UTC)), storage, nil)
+	require.NoError(t, err)
+	defer d.Close()
+
+	payload, _, _, err := testdata.BuildWriteRequest(testdata.WriteRequestFixture.Timeseries, nil, nil, nil, nil, "snappy")
+	require.NoError(t, err)
+
+	_, err = d.PutMetrics(context.Background(), "application/x-protobuf", "snappy", payload)
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, domain.ErrInvalidRequest)
 }

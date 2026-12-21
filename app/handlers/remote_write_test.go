@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/go-obvious/server/test"
+	"github.com/golang/snappy"
 	"github.com/stretchr/testify/assert"
 	"go.uber.org/mock/gomock"
 
@@ -220,4 +221,61 @@ func TestRemoteWrite_OversizedDecodedPayload(t *testing.T) {
 	defer resp.Body.Close()
 
 	assert.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)
+}
+
+// TestRemoteWrite_ClientErrorsReturn400 verifies that a request the collector
+// cannot decode gets a 400. A 400 is not counted by the error-rate tracker and
+// does not close the connection, both of which are reserved for server failures.
+func TestRemoteWrite_ClientErrorsReturn400(t *testing.T) {
+	validV1, _, _, err := testdata.BuildWriteRequest(testdata.WriteRequestFixture.Timeseries, nil, nil, nil, nil, "snappy")
+	assert.NoError(t, err)
+	oddLabelsRefs, err := testdata.BuildRawV2Payload(testdata.OddLabelsRefsV2Request)
+	assert.NoError(t, err)
+	badProto := snappy.Encode(nil, []byte{0xff, 0xff, 0xff})
+
+	const v2ContentType = "application/x-protobuf;proto=io.prometheus.write.v2.Request"
+
+	tests := []struct {
+		name        string
+		contentType string
+		body        []byte
+	}{
+		{name: "unsupported content type", contentType: "text/plain", body: validV1},
+		{name: "corrupt snappy", contentType: "application/x-protobuf", body: []byte{0x0a, 0x01}},
+		{name: "malformed protobuf", contentType: "application/x-protobuf", body: badProto},
+		{name: "odd number of v2 label references", contentType: v2ContentType, body: oddLabelsRefs},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			defer ctrl.Finish()
+
+			// No Put expectation. The request must be rejected before storage.
+			storage := mocks.NewMockStore(ctrl)
+			storage.EXPECT().Flush().Return(nil).AnyTimes()
+
+			d, err := domain.NewMetricCollector(&config.Settings{}, mocks.NewMockClock(time.Date(2023, 10, 1, 12, 0, 0, 0, time.UTC)), storage, nil)
+			assert.NoError(t, err)
+			defer d.Close()
+
+			tracker := middleware.NewErrorRateTracker(60 * time.Second)
+			handler := handlers.NewRemoteWriteAPI(MountBase, d, handlers.WithErrorRateTracker(tracker))
+
+			// 3 requests, the same count that trips the tracker for 5xx responses.
+			for i := 0; i < 3; i++ {
+				req := createRequest("POST", "/", bytes.NewReader(tt.body))
+				req.Header.Set("Content-Type", tt.contentType)
+
+				resp, err := test.InvokeService(handler.Service, "/", *req)
+				assert.NoError(t, err)
+				_ = resp.Body.Close()
+
+				assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+				assert.False(t, resp.Close, "a 4xx response should not close the connection")
+			}
+
+			assert.True(t, tracker.Healthy(0.20, 3), "4xx responses should not count toward the error rate")
+		})
+	}
 }
