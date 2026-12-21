@@ -183,3 +183,41 @@ func TestRemoteWrite_ErrorRateTrackerWiring(t *testing.T) {
 	assert.False(t, tracker.Healthy(0.20, 3),
 		"after 3 × 500 through the RemoteWriteAPI, the tracker should report unhealthy")
 }
+
+// TestRemoteWrite_OversizedDecodedPayload verifies that a body declaring a
+// decompressed size over the limit gets a 413, so the sender drops the batch
+// and the response does not count as a server error.
+func TestRemoteWrite_OversizedDecodedPayload(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	// No Put expectation. The payload must be rejected before storage.
+	storage := mocks.NewMockStore(ctrl)
+	storage.EXPECT().Flush().Return(nil).AnyTimes()
+
+	cfg := config.Settings{
+		CloudAccountID: "123456789012",
+		Region:         "us-west-2",
+		ClusterName:    "testcluster",
+		Cloudzero: config.Cloudzero{
+			Host:           "api.cloudzero.com",
+			RotateInterval: 10 * time.Minute,
+		},
+	}
+
+	d, err := domain.NewMetricCollector(&cfg, mocks.NewMockClock(time.Date(2023, 10, 1, 12, 0, 0, 0, time.UTC)), storage, nil)
+	assert.NoError(t, err)
+	defer d.Close()
+
+	handler := handlers.NewRemoteWriteAPI(MountBase, d)
+
+	// A snappy block that is only a length header declaring 4 GiB.
+	payload := []byte{0xFF, 0xFF, 0xFF, 0xFF, 0x0F}
+	req := createRequest("POST", "/", bytes.NewReader(payload))
+
+	resp, err := test.InvokeService(handler.Service, "/", *req)
+	assert.NoError(t, err)
+	defer resp.Body.Close()
+
+	assert.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)
+}
