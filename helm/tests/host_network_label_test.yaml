@@ -16,7 +16,7 @@ tests:
     asserts:
       - matchRegex:
           path: data["alloy-config.river"]
-          pattern: 'created_by_name\|host_network\|image'
+          pattern: 'prometheus\.relabel "kubestate_labels"\s*\{[^}]*created_by_name\|host_network\|image'
 
   - it: should keep host_network in the aggregator cost_labels
     template: templates/aggregator-cm.yaml
