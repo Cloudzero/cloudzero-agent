@@ -492,7 +492,7 @@ the metric pipelines. Both "cloudzero-agent.requiredMetricLabels" and
 label is added in exactly one place (rather than drifting between the two).
 */}}
 {{- define "cloudzero-agent.requiredMetricLabels.cz" -}}
-{{- $cz := tuple "board_asset_tag" "container" "created_by_kind" "created_by_name" "image" "instance" "name" "namespace" "node" "node_kubernetes_io_instance_type" "pod" "product_name" "provider_id" "resource" "unit" "uid" -}}
+{{- $cz := tuple "board_asset_tag" "container" "created_by_kind" "created_by_name" "host_network" "image" "instance" "name" "namespace" "node" "node_kubernetes_io_instance_type" "pod" "product_name" "provider_id" "resource" "unit" "uid" -}}
 {{- join "|" $cz -}}
 {{- end -}}
 

@@ -51,7 +51,7 @@ scrape_configs:
     action: replace
   metric_relabel_configs:
   - separator: ;
-    regex: ^(board_asset_tag|container|created_by_kind|created_by_name|image|instance|name|namespace|node|node_kubernetes_io_instance_type|pod|product_name|provider_id|resource|unit|uid|_.*|label_.*|app.kubernetes.io/*|k8s.*)$
+    regex: ^(board_asset_tag|container|created_by_kind|created_by_name|host_network|image|instance|name|namespace|node|node_kubernetes_io_instance_type|pod|product_name|provider_id|resource|unit|uid|_.*|label_.*|app.kubernetes.io/*|k8s.*)$
     replacement: $1
     action: labelkeep
   - source_labels: [__name__]
@@ -108,7 +108,7 @@ scrape_configs:
     replacement: $1
     action: keep
   - separator: ;
-    regex: ^(board_asset_tag|container|created_by_kind|created_by_name|image|instance|name|namespace|node|node_kubernetes_io_instance_type|pod|product_name|provider_id|resource|unit|uid|_.*|label_.*|app.kubernetes.io/*|k8s.*)$
+    regex: ^(board_asset_tag|container|created_by_kind|created_by_name|host_network|image|instance|name|namespace|node|node_kubernetes_io_instance_type|pod|product_name|provider_id|resource|unit|uid|_.*|label_.*|app.kubernetes.io/*|k8s.*)$
     replacement: $1
     action: labelkeep
   static_configs:
