@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/homeport/dyff v1.12.0
-	github.com/itchyny/gojq v0.12.20
+	github.com/itchyny/gojq v0.12.21
 	github.com/kudobuilder/kuttl v0.29.0
 	github.com/rhysd/actionlint v1.7.12
 	github.com/yannh/kubeconform v0.8.0
