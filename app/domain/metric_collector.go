@@ -43,6 +43,11 @@ var (
 	// This error prevents data corruption in metric processing operations.
 	ErrMetricIDMismatch = errors.New("metric ID in path does not match product ID in body")
 
+	// ErrInvalidRequest indicates a request the collector cannot decode: an unsupported
+	// content type, a corrupt snappy block, or a malformed protobuf message. The fault
+	// is in the request, so callers report it as a client error.
+	ErrInvalidRequest = errors.New("invalid remote_write request")
+
 	// ErrPayloadTooLarge indicates a request body whose declared decompressed size
 	// exceeds MaxDecodedPayloadSize.
 	ErrPayloadTooLarge = errors.New("decompressed payload exceeds size limit")
@@ -52,6 +57,11 @@ var (
 // It matches the limit Prometheus applies in its own remote_write receiver. The default
 // sender batch (max_samples_per_send of 2000 to 5000) decompresses to a few MiB.
 const MaxDecodedPayloadSize = 32 * 1024 * 1024
+
+// invalidRequest wraps err so that it also matches ErrInvalidRequest.
+func invalidRequest(err error) error {
+	return fmt.Errorf("%w: %w", ErrInvalidRequest, err)
+}
 
 // DecodeSnappy decompresses a snappy block after checking the decompressed size
 // declared in its header. snappy.Decode allocates the declared size before it
@@ -181,6 +191,10 @@ func NewMetricCollector(s *config.Settings, clock types.TimeProvider, costStore 
 // PutMetrics processes a Prometheus remote_write request and stores classified metrics.
 // This method handles decompression, protocol version detection, metric classification,
 // and routing to appropriate storage backends while maintaining compatibility statistics.
+//
+// A request that cannot be decoded returns an error matching ErrInvalidRequest, and an
+// oversized one returns an error matching ErrPayloadTooLarge. Any other error is a
+// server-side failure, such as a storage write.
 func (d *MetricCollector) PutMetrics(ctx context.Context, contentType, encodingType string, body []byte) (*WriteResponseStats, error) {
 	var (
 		metrics      []types.Metric
@@ -194,13 +208,16 @@ func (d *MetricCollector) PutMetrics(ctx context.Context, contentType, encodingT
 	}
 	contentType, err = parseProtoMsg(contentType)
 	if err != nil {
-		return nil, err
+		return nil, invalidRequest(err)
 	}
 
 	if encodingType == SnappyBlockCompression {
 		decompressed, err = DecodeSnappy(decompressed)
-		if err != nil {
+		if errors.Is(err, ErrPayloadTooLarge) {
 			return nil, err
+		}
+		if err != nil {
+			return nil, invalidRequest(err)
 		}
 	}
 
@@ -208,15 +225,15 @@ func (d *MetricCollector) PutMetrics(ctx context.Context, contentType, encodingT
 	case v1ContentType:
 		metrics, err = d.DecodeV1(decompressed)
 		if err != nil {
-			return nil, ErrJSONUnmarshal
+			return nil, invalidRequest(ErrJSONUnmarshal)
 		}
 	case v2ContentType:
 		metrics, stats, err = d.DecodeV2(decompressed)
 		if err != nil {
-			return &WriteResponseStats{}, ErrJSONUnmarshal
+			return &WriteResponseStats{}, invalidRequest(ErrJSONUnmarshal)
 		}
 	default:
-		return nil, fmt.Errorf("unsupported content type: %s", contentType)
+		return nil, fmt.Errorf("%w: unsupported content type: %s", ErrInvalidRequest, contentType)
 	}
 
 	// Log complete DCGM metrics for debugging GPU transformation
@@ -410,6 +427,11 @@ func (d *MetricCollector) DecodeV2(data []byte) ([]types.Metric, *WriteResponseS
 	var metrics []types.Metric
 	for _, ts := range writeReq.Timeseries {
 		labelsMap := make(map[string]string)
+
+		// LabelsRefs holds name and value references in pairs, so its length must be even.
+		if len(ts.LabelsRefs)%2 != 0 {
+			return nil, &WriteResponseStats{}, errors.New("odd number of label references")
+		}
 
 		// Decode labels from LabelsRefs using the symbols array
 		for i := 0; i < len(ts.LabelsRefs); i += 2 {
