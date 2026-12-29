@@ -221,3 +221,28 @@ func TestRemoteWrite_OversizedDecodedPayload(t *testing.T) {
 
 	assert.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)
 }
+
+// TestRemoteWrite_OversizedPayload verifies that a compressed body over
+// MaxPayloadSize gets a 413, so the sender records the batch as failed.
+func TestRemoteWrite_OversizedPayload(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	// No Put expectation. The payload must be rejected before storage.
+	storage := mocks.NewMockStore(ctrl)
+	storage.EXPECT().Flush().Return(nil).AnyTimes()
+
+	d, err := domain.NewMetricCollector(&config.Settings{}, mocks.NewMockClock(time.Date(2023, 10, 1, 12, 0, 0, 0, time.UTC)), storage, nil)
+	assert.NoError(t, err)
+	defer d.Close()
+
+	handler := handlers.NewRemoteWriteAPI(MountBase, d)
+
+	req := createRequest("POST", "/", bytes.NewReader(make([]byte, handlers.MaxPayloadSize+1)))
+
+	resp, err := test.InvokeService(handler.Service, "/", *req)
+	assert.NoError(t, err)
+	defer resp.Body.Close()
+
+	assert.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)
+}

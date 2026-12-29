@@ -276,7 +276,7 @@ func (a *RemoteWriteAPI) PostMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if contentLen > MaxPayloadSize {
-		logErrorReply(r, w, "too big", http.StatusOK)
+		logErrorReply(r, w, "too big", http.StatusRequestEntityTooLarge)
 		return
 	}
 

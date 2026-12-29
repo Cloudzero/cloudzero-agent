@@ -77,7 +77,7 @@ func (a *ValidationWebhookAPI) PostAdmissionRequest(w http.ResponseWriter, r *ht
 func (a *RemoteWriteAPI) PostMetrics(w http.ResponseWriter, r *http.Request) {
     // 1. Validate request size and content type
     if r.ContentLength > MaxPayloadSize {
-        logErrorReply(r, w, "too big", http.StatusOK)
+        logErrorReply(r, w, "too big", http.StatusRequestEntityTooLarge)
         return
     }
 
