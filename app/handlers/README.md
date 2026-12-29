@@ -26,7 +26,7 @@ graph LR
 - **RemoteWriteAPI**: High-throughput metric ingestion from Prometheus instances
 - **Protocol Support**: Full remote_write v1 and v2 specification compliance
 - **Compression Handling**: Snappy decompression for efficient network transmission
-- **Size Limits**: 16MB maximum payload with memory protection
+- **Size Limits**: 16MB maximum payload, 32MB maximum decompressed payload (413 when exceeded)
 - **Load Balancing**: Connection management for distributing Prometheus load
 
 ### Metrics API (`prom_metrics.go`)
@@ -77,7 +77,7 @@ func (a *ValidationWebhookAPI) PostAdmissionRequest(w http.ResponseWriter, r *ht
 func (a *RemoteWriteAPI) PostMetrics(w http.ResponseWriter, r *http.Request) {
     // 1. Validate request size and content type
     if r.ContentLength > MaxPayloadSize {
-        logErrorReply(r, w, "too big", http.StatusOK)
+        logErrorReply(r, w, "too big", http.StatusRequestEntityTooLarge)
         return
     }
 

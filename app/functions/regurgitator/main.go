@@ -19,10 +19,10 @@ import (
 	"time"
 
 	_ "github.com/KimMachineGun/automemlimit"
+	"github.com/cloudzero/cloudzero-agent/app/domain"
 	"github.com/cloudzero/cloudzero-agent/app/domain/metricio"
 	"github.com/cloudzero/cloudzero-agent/app/types"
 	"github.com/gogo/protobuf/proto"
-	"github.com/golang/snappy"
 	"github.com/jpillora/backoff"
 	"github.com/prometheus/prometheus/prompb"
 	"github.com/rs/zerolog"
@@ -445,6 +445,23 @@ func FanOut[T any](ctx context.Context, input <-chan T, outputs []chan<- T) {
 	}
 }
 
+// readRemoteWriteBody reads a snappy-compressed remote_write request body and
+// returns the decompressed bytes. Both the compressed body and the declared
+// decompressed size are limited to domain.MaxDecodedPayloadSize.
+func readRemoteWriteBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, domain.MaxDecodedPayloadSize))
+	r.Body.Close()
+	if err != nil {
+		return nil, fmt.Errorf("failed to read request body: %w", err)
+	}
+
+	decompressed, err := domain.DecodeSnappy(body)
+	if err != nil {
+		return nil, fmt.Errorf("failed to decompress snappy: %w", err)
+	}
+	return decompressed, nil
+}
+
 // startHTTPServer starts an HTTP server that receives remote_write requests.
 func startHTTPServer(shutdown <-chan struct{}, addr string, ch chan<- types.Metric) error {
 	defer close(ch)
@@ -458,19 +475,10 @@ func startHTTPServer(shutdown <-chan struct{}, addr string, ch chan<- types.Metr
 			return
 		}
 
-		body, err := io.ReadAll(r.Body)
-		r.Body.Close()
+		decompressed, err := readRemoteWriteBody(w, r)
 		if err != nil {
-			log.Error().Err(err).Msg("failed to read request body")
-			http.Error(w, "failed to read body", http.StatusBadRequest)
-			return
-		}
-
-		// Decompress snappy
-		decompressed, err := snappy.Decode(nil, body)
-		if err != nil {
-			log.Error().Err(err).Msg("failed to decompress snappy")
-			http.Error(w, "failed to decompress", http.StatusBadRequest)
+			log.Error().Err(err).Msg("failed to read remote_write body")
+			http.Error(w, "failed to read or decompress body", http.StatusBadRequest)
 			return
 		}
 
