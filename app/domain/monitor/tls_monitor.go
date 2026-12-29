@@ -469,6 +469,14 @@ func (r *reconciler) certificates() (cert *tls.Certificate, pool *x509.CertPool,
 		// Use singleflight to ensure only one reload operation occurs,
 		// even if multiple goroutines request a reload simultaneously.
 		_, err, _ = r.flight.Do("reconciler", func() (interface{}, error) {
+			// Mark the reload complete and wake waiting goroutines on every
+			// return path. If a failed reload left the flag set, every later
+			// handshake would block forever.
+			defer func() {
+				atomic.StoreUint32(&r.reloading, 0)
+				r.cond.Broadcast()
+			}()
+
 			// Retrieve certificates from the provider.
 			latestCert, roots, certErr := r.p.Certificates()
 			if certErr != nil {
@@ -508,10 +516,6 @@ func (r *reconciler) certificates() (cert *tls.Certificate, pool *x509.CertPool,
 				go r.onReload(r.config)
 			}
 
-			// Indicate that the reload has completed.
-			atomic.StoreUint32(&r.reloading, 0)
-			// Broadcast to all waiting goroutines that the reload is done.
-			r.cond.Broadcast()
 			return nil, nil //nolint:nilnil // we don't actually use interface return value, but it's part of the singleflight API
 		})
 	}
