@@ -814,8 +814,8 @@ components:
     #   true  - always run the webhook server
     #   false - never run it (e.g. when the in-agent KubeState plugin supplies
     #           metrics and you cannot deploy an admission webhook)
-    #   auto  - let the chart decide. Currently equivalent to `true`; a future
-    #           release will make `auto` follow the KubeState configuration.
+    #   auto  - run unless components.agent.kubeState.enabled is true.
+    # Disabling the webhook also skips the initial and scheduled backfill jobs.
     # Note: if insightsController.enabled is explicitly set (true/false), it takes
     # precedence over this field for backward compatibility.
     enabled: auto

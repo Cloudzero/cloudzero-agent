@@ -348,3 +348,18 @@ tests:
           content:
             alert: CloudZeroWebhookRemoteWriteFailures
           any: true
+  - it: KubeState suppresses both backfill jobs by default
+    templates: [templates/backfill-job.yaml]
+    set:
+      components.agent.mode: clustered
+      components.agent.kubeState.enabled: true
+      kubeStateMetrics.enabled: false
+    asserts: [{ hasDocuments: { count: 0 } }]
+  - it: explicitly enabling the webhook with KubeState keeps both backfill jobs
+    templates: [templates/backfill-job.yaml]
+    set:
+      components.agent.mode: clustered
+      components.agent.kubeState.enabled: true
+      kubeStateMetrics.enabled: false
+      components.webhookServer.enabled: true
+    asserts: [{ hasDocuments: { count: 2 } }]

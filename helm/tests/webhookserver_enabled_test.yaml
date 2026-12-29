@@ -46,3 +46,27 @@ tests:
     asserts:
       - hasDocuments:
           count: 1
+  - it: KubeState disables the webhook Deployment by default
+    set: &kubeState
+      components.agent.mode: clustered
+      components.agent.kubeState.enabled: true
+      kubeStateMetrics.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: explicit true keeps the webhook Deployment with KubeState
+    set:
+      <<: *kubeState
+      components.webhookServer.enabled: true
+      insightsController.labels.patterns: ["app.kubernetes.io/.*"]
+    asserts:
+      - hasDocuments:
+          count: 1
+  - it: legacy true keeps the webhook Deployment with KubeState
+    set:
+      <<: *kubeState
+      insightsController.enabled: true
+      insightsController.labels.patterns: ["app.kubernetes.io/.*"]
+    asserts:
+      - hasDocuments:
+          count: 1

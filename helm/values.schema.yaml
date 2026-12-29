@@ -1338,12 +1338,13 @@ properties:
               Whether to run the webhook server (admission controller for
               resource metadata).
 
-              - "auto" (default): Let the chart decide. Currently equivalent to
-                true; a future release will make "auto" follow the KubeState
-                configuration.
+              - "auto" (default): Run unless components.agent.kubeState.enabled
+                is true.
               - true: Always run the webhook server.
               - false: Never run it (e.g. when the in-agent KubeState plugin
                 supplies metadata, or cluster policy disallows admission webhooks).
+
+              Disabling the webhook also skips the initial and scheduled backfill jobs.
 
               Takes effect only when the deprecated insightsController.enabled is
               unset (null). When insightsController.enabled is explicitly set, it
