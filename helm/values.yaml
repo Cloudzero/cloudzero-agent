@@ -493,6 +493,10 @@ components:
       #
       command:
 
+      # Additional arguments appended to the Alloy container's chart-managed arguments.
+      # Set to ["--disable-reporting"] to disable Alloy usage reporting.
+      extraArgs: []
+
       # Resource requirements and limits for the container.
       #
       # Alloy has different performance characteristics than Prometheus and
