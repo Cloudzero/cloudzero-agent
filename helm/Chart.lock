@@ -1,6 +1,6 @@
 dependencies:
 - name: kube-state-metrics
   repository: https://prometheus-community.github.io/helm-charts
-  version: 8.7.1
-digest: sha256:8c8440073c81d5f37b0d89611b61d78d4acda9540d02d81bce6a603e7814ab3a
-generated: "2026-10-28T16:03:31.353949636Z"
+  version: 9.2.0
+digest: sha256:1fdfc86e117129973293487ff9233d9140d36d445adec8172d0be5eb7b59764f
+generated: "2026-12-16T16:02:35.394850233Z"
