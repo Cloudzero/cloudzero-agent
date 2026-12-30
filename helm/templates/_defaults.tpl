@@ -256,6 +256,7 @@ metricFilters:
         - container
         - created_by_kind
         - created_by_name
+        - host_network
         - image
         - instance
         - name
