@@ -16,7 +16,7 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/hashicorp/go-retryablehttp v0.7.8
 	github.com/ilyakaznacheev/cleanenv v1.5.0
-	github.com/itchyny/gojq v0.12.20
+	github.com/itchyny/gojq v0.12.21
 	github.com/jpillora/backoff v1.1.0
 	github.com/launchdarkly/go-jsonstream/v3 v3.1.3
 	github.com/mattn/go-sqlite3 v1.14.55
